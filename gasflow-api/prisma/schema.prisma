@@ -1,0 +1,383 @@
+// GasFlow Prisma Schema — Commercial LPG Supply Management
+// SRS GASFLOW-SRS-001 | BRD v1.0
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  STAFF
+  DELIVERY
+}
+
+enum CustomerCategory {
+  RESTAURANT
+  HOTEL
+  CATERING
+  BAKERY
+  INDUSTRIAL
+  COMMERCIAL
+}
+
+enum PurchaseStatus {
+  DRAFT
+  CONFIRMED
+}
+
+enum StockCondition {
+  FULL
+  EMPTY
+}
+
+enum InventoryTransactionType {
+  PURCHASE_IN
+  RESERVE
+  RELEASE
+  DISPATCH_OUT
+  RETURN_IN
+  ADJUSTMENT
+}
+
+enum InventoryReferenceType {
+  PURCHASE
+  ORDER
+  DELIVERY
+  MANUAL
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  ASSIGNED
+  DISPATCHED
+  DELIVERED
+  PARTIALLY_DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  ASSIGNED
+  DISPATCHED
+  DELIVERED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  UPI
+  CHEQUE
+  OTHER
+}
+
+enum PaymentStatus {
+  VALID
+  VOIDED
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String   // bcrypt hash
+  role      UserRole
+  phone     String   @default("")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  createdOrders       Order[]               @relation("OrderCreatedBy")
+  createdPurchases    Purchase[]            @relation("PurchaseCreatedBy")
+  createdInvoices     Invoice[]             @relation("InvoiceCreatedBy")
+  deliveriesAssigned  Delivery[]            @relation("DeliveryAssignedTo")
+  deliveriesUpdated   Delivery[]            @relation("DeliveryUpdatedBy")
+  inventoryTxs        InventoryTransaction[] @relation("TxPerformedBy")
+  paymentsRecorded    Payment[]             @relation("PaymentRecordedBy")
+
+  @@map("users")
+}
+
+model Customer {
+  id              String           @id @default(uuid())
+  businessName    String
+  contactPerson   String
+  phone           String
+  deliveryAddress String
+  customerType    CustomerCategory
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  // Relations
+  orders     Order[]
+  deliveries Delivery[]
+  invoices   Invoice[]
+  payments   Payment[]
+
+  @@map("customers")
+}
+
+model Product {
+  id           String   @id @default(uuid())
+  name         String
+  sku          String   @unique
+  capacityKg   Float
+  category     String
+  sellingPrice Float
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  inventory      InventoryItem?
+  purchaseItems  PurchaseItem[]
+  orderItems     OrderItem[]
+  deliveryItems  DeliveryItem[]
+  invoiceItems   InvoiceItem[]
+  inventoryTxs   InventoryTransaction[]
+
+  @@map("products")
+}
+
+model Supplier {
+  id            String   @id @default(uuid())
+  name          String
+  contactPerson String   @default("")
+  phone         String   @default("")
+  address       String   @default("")
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  purchases Purchase[]
+
+  @@map("suppliers")
+}
+
+model Purchase {
+  id             String         @id @default(uuid())
+  purchaseNumber String         @unique
+  supplierId     String
+  purchaseDate   DateTime       @db.Date
+  totalAmount    Float
+  status         PurchaseStatus @default(DRAFT)
+  confirmedAt    DateTime?
+  notes          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  createdById String
+  createdBy   User     @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+  items       PurchaseItem[]
+
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id         String @id @default(uuid())
+  purchaseId String
+  productId  String
+  quantity   Int
+  unitCost   Float
+  lineTotal  Float
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@map("purchase_items")
+}
+
+model InventoryItem {
+  id                String   @id @default(uuid())
+  productId         String   @unique
+  fullOnHand        Int      @default(0)
+  fullReserved      Int      @default(0)
+  emptyOnHand       Int      @default(0)
+  lowStockThreshold Int      @default(10)
+  updatedAt         DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("inventory_items")
+}
+
+model InventoryTransaction {
+  id              String                   @id @default(uuid())
+  productId       String
+  condition       StockCondition
+  transactionType InventoryTransactionType
+  quantityDelta   Int
+  balanceAfter    Int
+  referenceType   InventoryReferenceType
+  referenceId     String
+  referenceCode   String
+  notes           String                   @default("")
+  performedById   String
+  createdAt       DateTime                 @default(now())
+
+  product     Product @relation(fields: [productId], references: [id])
+  performedBy User    @relation("TxPerformedBy", fields: [performedById], references: [id])
+
+  @@index([productId])
+  @@index([referenceId])
+  @@index([createdAt])
+  @@map("inventory_transactions")
+}
+
+model Order {
+  id           String      @id @default(uuid())
+  orderNumber  String      @unique
+  customerId   String
+  totalAmount  Float
+  status       OrderStatus @default(PENDING)
+  notes        String?
+  cancelReason String?
+  cancelledAt  DateTime?
+  createdById  String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  customer   Customer    @relation(fields: [customerId], references: [id])
+  createdBy  User        @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  items      OrderItem[]
+  deliveries Delivery[]
+  invoices   Invoice[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id                String @id @default(uuid())
+  orderId           String
+  productId         String
+  quantity          Int
+  unitPriceSnapshot Float
+  lineTotal         Float
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("order_items")
+}
+
+model Delivery {
+  id             String         @id @default(uuid())
+  deliveryNumber String         @unique
+  orderId        String
+  customerId     String
+  assignedToId   String
+  status         DeliveryStatus @default(ASSIGNED)
+  assignedAt     DateTime       @default(now())
+  dispatchedAt   DateTime?
+  completedAt    DateTime?
+  remarks        String?
+  updatedById    String
+  updatedAt      DateTime       @updatedAt
+
+  order      Order          @relation(fields: [orderId], references: [id])
+  customer   Customer       @relation(fields: [customerId], references: [id])
+  assignedTo User           @relation("DeliveryAssignedTo", fields: [assignedToId], references: [id])
+  updatedBy  User           @relation("DeliveryUpdatedBy", fields: [updatedById], references: [id])
+  items      DeliveryItem[]
+
+  @@map("deliveries")
+}
+
+model DeliveryItem {
+  id               String @id @default(uuid())
+  deliveryId       String
+  productId        String
+  orderedQty       Int
+  dispatchedQty    Int    @default(0)
+  deliveredFullQty Int    @default(0)
+  returnedEmptyQty Int    @default(0)
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@map("delivery_items")
+}
+
+model Invoice {
+  id                 String        @id @default(uuid())
+  invoiceNumber      String        @unique
+  orderId            String
+  customerId         String
+  issueDate          DateTime      @db.Date
+  dueDate            DateTime      @db.Date
+  totalAmount        Float
+  paidAmount         Float         @default(0)
+  outstandingBalance Float
+  status             InvoiceStatus @default(UNPAID)
+  voidReason         String?
+  createdById        String
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  order     Order         @relation(fields: [orderId], references: [id])
+  customer  Customer      @relation(fields: [customerId], references: [id])
+  createdBy User          @relation("InvoiceCreatedBy", fields: [createdById], references: [id])
+  items     InvoiceItem[]
+  payments  Payment[]
+
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id        String @id @default(uuid())
+  invoiceId String
+  productId String
+  quantity  Int
+  unitPrice Float
+  lineTotal Float
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("invoice_items")
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  paymentNumber  String        @unique
+  invoiceId      String
+  customerId     String
+  amount         Float
+  paymentDate    DateTime      @db.Date
+  method         PaymentMethod
+  referenceNo    String        @default("")
+  idempotencyKey String        @unique
+  status         PaymentStatus @default(VALID)
+  voidReason     String?
+  recordedById   String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id])
+  customer   Customer @relation(fields: [customerId], references: [id])
+  recordedBy User     @relation("PaymentRecordedBy", fields: [recordedById], references: [id])
+
+  @@map("payments")
+}
